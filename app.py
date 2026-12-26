@@ -2,6 +2,12 @@
 import streamlit as st
 from pathlib import Path
 import uuid
+import re
+
+from dotenv import load_dotenv
+
+# Load environment variables before importing project modules.
+load_dotenv()
 
 from src.rag_chain import ask_question
 from src.document_loader import load_pdf
@@ -24,7 +30,9 @@ st.set_page_config(
     layout="wide"
 )
 
-UPLOAD_DIR = Path("data/uploads")
+BASE_DIR = Path(__file__).resolve().parent
+
+UPLOAD_DIR = BASE_DIR / "data" / "uploads"
 UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 
 
@@ -58,34 +66,21 @@ def display_sources(sources):
             col1, col2, col3 = st.columns(3)
 
             with col1:
-                st.write(
-                    "📄 Document:",
-                    source.get("source", "Unknown")
-                )
+                st.write("📄 Document:", source.get("source", "Unknown"))
 
             with col2:
-                st.write(
-                    "📃 PDF Page:",
-                    source.get("page", "Unknown")
-                )
+                st.write("📃 PDF Page:", source.get("page", "Unknown"))
 
             with col3:
-                st.write(
-                    "🎯 Similarity:",
-                    source.get("score", "Unknown")
-                )
+                st.write("🎯 Similarity:", source.get("score", "Unknown"))
 
             st.write(source.get("content", ""))
             st.divider()
 
 
-
 def display_debug(sources, question_id):
 
-    with st.expander(
-        "🔍 Debug: Retrieved Chunks",
-        expanded=True
-    ):
+    with st.expander("🔍 Debug: Retrieved Chunks"):
 
         if not sources:
             st.warning("No chunks retrieved.")
@@ -110,35 +105,54 @@ def display_debug(sources, question_id):
 
             st.divider()
 
+
 def index_uploaded_pdf(uploaded_file):
 
-    """Save, extract, split and index one uploaded PDF."""
+    """Save, extract, split, and index one uploaded PDF."""
 
-    file_path = UPLOAD_DIR / Path(uploaded_file.name).name
+    original_name = Path(uploaded_file.name).name
 
-    # Save uploaded PDF
-    with open(file_path, "wb") as file:
-        file.write(uploaded_file.getbuffer())
+    # Sanitize filename and give each upload a unique name.
+    safe_name = re.sub(
+        r"[^A-Za-z0-9._-]",
+        "_",
+        original_name
+    )
 
-    # Extract PDF text
-    documents = load_pdf(str(file_path))
+    unique_name = f"{uuid.uuid4().hex[:8]}_{safe_name}"
 
-    # Split extracted pages into chunks
-    chunks = split_documents(documents)
+    file_path = UPLOAD_DIR / unique_name
 
-    # Store chunks and embeddings in Qdrant
-    total_chunks = store_documents(chunks)
+    try:
+        # Save uploaded PDF.
+        with open(file_path, "wb") as file:
+            file.write(uploaded_file.getbuffer())
 
-    return {
-        "filename": file_path.name,
-        "pages": len(documents),
-        "chunks": total_chunks
-    }
+        # Extract PDF text.
+        documents = load_pdf(str(file_path))
+
+        # Split into chunks.
+        chunks = split_documents(documents)
+
+        if not chunks:
+            raise ValueError("No text chunks were generated.")
+
+        # Store chunks and embeddings in Qdrant.
+        total_chunks = store_documents(chunks)
+
+        return {
+            "filename": file_path.name,
+            "pages": len(documents),
+            "chunks": total_chunks
+        }
+
+    except Exception:
+        if file_path.exists():
+            file_path.unlink()
+        raise
 
 
 def refresh_documents():
-
-    """Refresh the list of indexed documents."""
 
     try:
         return get_stored_documents()
@@ -199,7 +213,6 @@ if st.sidebar.button(
     for index, uploaded_file in enumerate(uploaded_files):
 
         try:
-
             st.sidebar.write(
                 f"Processing: {uploaded_file.name}"
             )
@@ -221,7 +234,7 @@ if st.sidebar.button(
             )
 
             with st.sidebar.expander("Error details"):
-                st.write(str(e))
+                st.exception(e)
 
         progress.progress(
             (index + 1) / len(uploaded_files)
@@ -258,10 +271,8 @@ if stored_documents:
     ):
 
         try:
-
             delete_document(selected_to_delete)
 
-            # Delete the saved PDF if it exists
             file_path = UPLOAD_DIR / selected_to_delete
 
             if file_path.exists():
@@ -271,30 +282,26 @@ if stored_documents:
                 f"Deleted {selected_to_delete}"
             )
 
-            # Clear selection if deleted document was selected
             if st.session_state.selected_document == selected_to_delete:
                 st.session_state.selected_document = "All documents"
 
             st.rerun()
 
         except Exception as e:
-
             st.sidebar.error(
                 f"Unable to delete document: {e}"
             )
 
     with st.sidebar.expander("View Uploaded Documents"):
-
         for document in stored_documents:
             st.write(f"📄 {document}")
 
 else:
-
     st.sidebar.info("No indexed documents available.")
 
 
 # ==========================================
-# 8. DOCUMENT SELECTION FOR CHAT
+# 8. DOCUMENT SELECTION
 # ==========================================
 
 st.sidebar.divider()
@@ -317,7 +324,6 @@ selected_document = st.sidebar.selectbox(
 # ==========================================
 
 try:
-
     collection_info = get_collection_info()
 
     st.sidebar.caption(
@@ -329,14 +335,13 @@ try:
     )
 
 except Exception as e:
-
     st.sidebar.warning(
         f"Database information unavailable: {e}"
     )
 
 
 # ==========================================
-# 10. CHAT HISTORY CONTROLS
+# 10. CHAT HISTORY
 # ==========================================
 
 st.sidebar.divider()
@@ -359,8 +364,6 @@ st.info(
     f"Currently searching: {selected_document}"
 )
 
-
-# Display previous conversations
 for message_index, message in enumerate(
     st.session_state.messages
 ):
@@ -368,23 +371,20 @@ for message_index, message in enumerate(
     with st.chat_message(message["role"]):
 
         if message["role"] == "user":
-
             st.write(message["content"])
 
-        elif message["role"] == "assistant":
-
+        else:
             st.write(message["answer"])
 
             display_sources(message.get("sources", []))
 
-        if debug_mode:
-                question_id = str(uuid.uuid4())
+            if debug_mode:
                 display_debug(
                     message.get("sources", []),
-                    question_id
-                    )
+                    str(message_index)
+                )
 
-        if message.get("usage"):
+            if message.get("usage"):
                 st.caption(
                     f"Model: {message.get('model', 'Unknown')} | "
                     f"Token usage: "
@@ -401,27 +401,22 @@ question = st.chat_input(
     disabled=not stored_documents
 )
 
-
 if question:
 
-    # Display user question
     with st.chat_message("user"):
         st.write(question)
 
-    # Save user question
     st.session_state.messages.append({
         "role": "user",
         "content": question
     })
 
-    # Convert selection into source filter
     source_filter = (
         None
         if selected_document == "All documents"
         else selected_document
     )
 
-    # Generate assistant response
     with st.chat_message("assistant"):
 
         with st.spinner(
@@ -429,7 +424,6 @@ if question:
         ):
 
             try:
-
                 result = ask_question(
                     question=question,
                     top_k=5,
@@ -441,19 +435,16 @@ if question:
                 usage = result.get("usage", {})
                 model = result.get("model")
 
-                # Display answer
                 st.write(answer)
 
-                # Display citations
                 display_sources(sources)
 
-                # Display debug information
-                # Display debug information
                 if debug_mode:
-                    question_id = str(uuid.uuid4())
-                    display_debug(sources, question_id)
+                    display_debug(
+                        sources,
+                        str(uuid.uuid4())
+                    )
 
-                # Display model information
                 if model:
                     st.caption(f"Model: {model}")
 
@@ -463,7 +454,6 @@ if question:
                         f"{usage.get('total_tokens', 'Unknown')}"
                     )
 
-                # Save assistant response
                 st.session_state.messages.append({
                     "role": "assistant",
                     "answer": answer,
