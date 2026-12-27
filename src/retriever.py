@@ -7,7 +7,6 @@ from qdrant_client.models import (
     FieldCondition,
     MatchValue
 )
-
 from src.embeddings import generate_embedding
 
 
@@ -15,8 +14,6 @@ from src.embeddings import generate_embedding
 COLLECTION_NAME = "python"
 VECTOR_SIZE = 768
 DEFAULT_TOP_K = 5
-
-
 
 
 def retrieve_documents(
@@ -30,18 +27,10 @@ def retrieve_documents(
     """
     Retrieve relevant document chunks from Qdrant.
 
-    Args:
-        query: User question.
-        top_k: Maximum number of results.
-        source: Optional PDF filename filter.
-        page: Optional zero-based PDF page filter.
-        score_threshold: Optional minimum similarity score.
-
-    Returns:
-        List of retrieved document dictionaries.
+    Returns an empty list when no relevant documents exist.
+    Raises RuntimeError when Qdrant or embedding retrieval fails.
     """
 
-    # Validate query
     if not isinstance(query, str) or not query.strip():
         raise ValueError("Search query cannot be empty.")
 
@@ -57,17 +46,17 @@ def retrieve_documents(
     if page is not None and page < 0:
         raise ValueError("Page number cannot be negative.")
 
-    # Check collection
-    if not client.collection_exists(COLLECTION_NAME):
-        raise RuntimeError(
-            f"Qdrant collection '{COLLECTION_NAME}' does not exist."
-        )
-
     start_time = time.perf_counter()
 
     try:
+        # 1. Check Qdrant collection
+        if not client.collection_exists(COLLECTION_NAME):
+            print(
+                f"Collection '{COLLECTION_NAME}' does not exist."
+            )
+            return []
 
-        # 1. Generate query embedding
+        # 2. Generate query embedding
         query_vector = generate_embedding(
             query,
             task_type="RETRIEVAL_QUERY"
@@ -79,7 +68,7 @@ def retrieve_documents(
                 f"received {len(query_vector)}."
             )
 
-        # 2. Prepare metadata filters
+        # 3. Prepare metadata filters
         conditions = []
 
         if source:
@@ -103,7 +92,7 @@ def retrieve_documents(
             if conditions else None
         )
 
-        # 3. Search Qdrant
+        # 4. Search Qdrant
         results = client.query_points(
             collection_name=COLLECTION_NAME,
             query=query_vector,
@@ -113,7 +102,7 @@ def retrieve_documents(
             with_payload=True
         ).points
 
-        # 4. Format retrieved documents
+        # 5. Format results
         retrieved_documents = []
 
         for result in results:
@@ -148,30 +137,24 @@ def retrieve_documents(
         return retrieved_documents
 
     except Exception as e:
-
         raise RuntimeError(
             f"Document retrieval failed: {e}"
         ) from e
+
 
 def close_vector_store():
     close_qdrant()
 
 
-# Independent testing
 if __name__ == "__main__":
 
     try:
-
-        question = (
-            "What was the total income of RBI in 2025-26?"
-        )
+        question = "What is Python?"
 
         documents = retrieve_documents(
             query=question,
             top_k=5
         )
-
-        print("\nUser Question:", question)
 
         print("\nRetrieved Documents:")
 
@@ -179,24 +162,14 @@ if __name__ == "__main__":
             print("No relevant documents found.")
 
         for index, doc in enumerate(documents, start=1):
-
             print(f"\n========== RESULT {index} ==========")
-
             print("Source:", doc["source"])
-
             print("PDF Page:", doc["page_number"])
-
             print("Similarity Score:", doc["score"])
-
-            print("Chunk ID:", doc["chunk_id"])
-
-            print("Content:")
-            print(doc["text"][:500])
+            print("Content:", doc["text"][:500])
 
     except Exception as e:
-
-        print("\nError:", e)
+        print("\nRetrieval Error:", e)
 
     finally:
-
         close_vector_store()
