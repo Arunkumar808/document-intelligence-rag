@@ -398,7 +398,7 @@ for message_index, message in enumerate(
 
 question = st.chat_input(
     "Ask a question about your uploaded documents...",
-    disabled=not stored_documents
+    
 )
 
 if question:
